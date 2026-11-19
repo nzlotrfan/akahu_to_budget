@@ -10,9 +10,11 @@ from modules.transaction_handler import (
     load_transactions_into_actual,
     load_transactions_into_ynab,
 )
+from modules.ynab_pending import sync_pending_to_ynab
 from modules.config import (
     RUN_SYNC_TO_AB,
     RUN_SYNC_TO_YNAB,
+    SYNC_PENDING_TO_YNAB,
     YNAB_ENDPOINT,
     YNAB_HEADERS,
     AKAHU_ENDPOINT,
@@ -168,6 +170,19 @@ def sync_to_ynab(mapping_list, debug_mode=None):
                     debug_mode=debug_mode
                 )
                 successful_syncs.add(akahu_account_id)
+
+            # Must run after the settled load so YNAB has already matched
+            # anything that settled in this run.
+            if SYNC_PENDING_TO_YNAB:
+                sync_pending_to_ynab(
+                    akahu_account_id,
+                    ynab_budget_id,
+                    ynab_account_id,
+                    AKAHU_ENDPOINT,
+                    AKAHU_HEADERS,
+                    YNAB_ENDPOINT,
+                    YNAB_HEADERS,
+                )
         else:
             raise ValueError(f"Unknown account type for Akahu account: {akahu_account_id}")
 

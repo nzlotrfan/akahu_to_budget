@@ -20,6 +20,7 @@ def clean_env(monkeypatch):
         "RUN_SYNC_TO_YNAB",
         "RUN_SYNC_TO_AB",
         "RUN_SYNC_TO_SURE",
+        "SYNC_PENDING_TO_YNAB",
         "FORCE_REFRESH",
         "DEBUG_SYNC",
         "AKAHU_USER_TOKEN",
@@ -82,6 +83,7 @@ def reload_config(monkeypatch):
         for mod_name in (
             "modules.account_fetcher",
             "modules.transaction_handler",
+            "modules.ynab_pending",
             "modules.sync_handler",
             "modules.webhook_handler",
         ):

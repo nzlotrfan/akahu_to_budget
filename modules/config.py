@@ -32,6 +32,7 @@ class AppConfig:
     run_sync_to_ynab: bool
     run_sync_to_ab: bool
     run_sync_to_sure: bool
+    sync_pending_to_ynab: bool
     force_refresh: bool
     debug_sync: bool
     mapping_file: str
@@ -160,6 +161,9 @@ def load_config(overrides=None, options_file=None):
     run_sync_to_sure = _bool_value(
         values.get("RUN_SYNC_TO_SURE", False), "RUN_SYNC_TO_SURE"
     )
+    sync_pending_to_ynab = _bool_value(
+        values.get("SYNC_PENDING_TO_YNAB", False), "SYNC_PENDING_TO_YNAB"
+    )
     force_refresh = _bool_value(values.get("FORCE_REFRESH", False), "FORCE_REFRESH")
     debug_sync = _bool_value(values.get("DEBUG_SYNC", False), "DEBUG_SYNC")
 
@@ -285,6 +289,7 @@ def load_config(overrides=None, options_file=None):
         run_sync_to_ynab=run_sync_to_ynab,
         run_sync_to_ab=run_sync_to_ab,
         run_sync_to_sure=run_sync_to_sure,
+        sync_pending_to_ynab=sync_pending_to_ynab,
         force_refresh=force_refresh,
         debug_sync=debug_sync,
         mapping_file=mapping_file,
@@ -306,6 +311,7 @@ CONFIG = load_config()
 RUN_SYNC_TO_YNAB = CONFIG.run_sync_to_ynab
 RUN_SYNC_TO_AB = CONFIG.run_sync_to_ab
 RUN_SYNC_TO_SURE = CONFIG.run_sync_to_sure
+SYNC_PENDING_TO_YNAB = CONFIG.sync_pending_to_ynab
 FORCE_REFRESH = CONFIG.force_refresh
 DEBUG_SYNC = CONFIG.debug_sync
 MAPPING_FILE = CONFIG.mapping_file

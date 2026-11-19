@@ -71,6 +71,7 @@ python search_transaction.py
 The application requires a `.env` file with API credentials and feature flags. See `.env.example` for the complete template. Key variables:
 
 - `RUN_SYNC_TO_YNAB` and `RUN_SYNC_TO_AB` - Boolean flags to enable/disable sync targets
+- `SYNC_PENDING_TO_YNAB` - Mirrors Akahu pending transactions into YNAB as uncleared (see `modules/ynab_pending.py`)
 - `FORCE_REFRESH` - Forces deletion of local Actual Budget cache
 - `DEBUG_SYNC` - Enables additional sync-related logging
 

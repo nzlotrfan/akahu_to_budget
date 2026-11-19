@@ -27,6 +27,7 @@ options:
   ACTUAL_ACCOUNT_LINKS: mapping_file
   YNAB_BEARER_TOKEN: ""
   YNAB_BUDGET_ID: ""
+  SYNC_PENDING_TO_YNAB: false
   SURE_API_TOKEN: ""
   SURE_API_URL: ""
   SURE_USE_SIDECAR: true
@@ -58,6 +59,7 @@ schema:
   ACTUAL_ACCOUNT_LINKS: list(mapping_file|actual)
   YNAB_BEARER_TOKEN: password?
   YNAB_BUDGET_ID: str?
+  SYNC_PENDING_TO_YNAB: bool
   SURE_API_TOKEN: password?
   SURE_API_URL: str?
   SURE_USE_SIDECAR: bool
