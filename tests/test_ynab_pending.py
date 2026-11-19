@@ -92,6 +92,7 @@ def test_new_pending_is_created_uncleared_with_marker(mocker):
     [txn] = kwargs["json"]["transactions"]
     assert txn["cleared"] == "uncleared"
     assert "import_id" not in txn
+    assert "flag_color" not in txn
     assert txn["amount"] == -12500
     assert txn["date"] == "2026-11-20"
     assert txn["memo"] == "[pending -12.50] COFFEE CO"

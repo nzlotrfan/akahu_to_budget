@@ -102,7 +102,6 @@ def _pending_to_ynab(item, ynab_account_id):
         "payee_name": pending_payee_name(description)[:200],
         "memo": f"{_format_marker(amount)} {description}"[:500],
         "cleared": "uncleared",
-        "flag_color": "red",
     }
 
 
