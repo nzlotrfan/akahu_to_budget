@@ -8,9 +8,8 @@ from modules.transaction_handler import (
     get_all_akahu,
     handle_tracking_account_actual,
     load_transactions_into_actual,
-    load_transactions_into_ynab,
 )
-from modules.ynab_pending import sync_pending_to_ynab
+from modules.ynab_pending import load_settled_into_ynab, sync_pending_to_ynab
 from modules.config import (
     RUN_SYNC_TO_AB,
     RUN_SYNC_TO_YNAB,
@@ -160,19 +159,22 @@ def sync_to_ynab(mapping_list, debug_mode=None):
                 # Clean and prepare transactions for YNAB
                 cleaned_txn = clean_txn_for_ynab(akahu_df, ynab_account_id)
 
-                # Load transactions into YNAB
-                transactions_uploaded += load_transactions_into_ynab(
+                # Load transactions into YNAB, settling pending ones in place
+                transactions_uploaded += load_settled_into_ynab(
                     cleaned_txn,
-                    mapping_entry["ynab_budget_id"],
-                    mapping_entry["ynab_account_id"],
+                    akahu_account_id,
+                    ynab_budget_id,
+                    ynab_account_id,
                     YNAB_ENDPOINT,
                     YNAB_HEADERS,
-                    debug_mode=debug_mode
+                    MAPPING_FILE,
+                    SYNC_PENDING_TO_YNAB,
+                    debug_mode=debug_mode,
                 )
                 successful_syncs.add(akahu_account_id)
 
-            # Must run after the settled load so YNAB has already matched
-            # anything that settled in this run.
+            # Must run after the settled load, so anything that settled in
+            # this run has already been settled in place.
             if SYNC_PENDING_TO_YNAB:
                 sync_pending_to_ynab(
                     akahu_account_id,
@@ -182,6 +184,7 @@ def sync_to_ynab(mapping_list, debug_mode=None):
                     AKAHU_HEADERS,
                     YNAB_ENDPOINT,
                     YNAB_HEADERS,
+                    MAPPING_FILE,
                 )
         else:
             raise ValueError(f"Unknown account type for Akahu account: {akahu_account_id}")

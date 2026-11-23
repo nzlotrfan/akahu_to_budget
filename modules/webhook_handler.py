@@ -9,16 +9,24 @@ from cryptography.hazmat.primitives.asymmetric import padding
 import pandas as pd
 
 from modules.mapping_store import load_existing_mapping
-from modules.config import RUN_SYNC_TO_AB, RUN_SYNC_TO_YNAB, RUN_SYNC_TO_SURE, YNAB_ENDPOINT, YNAB_HEADERS
+from modules.config import (
+    MAPPING_FILE,
+    RUN_SYNC_TO_AB,
+    RUN_SYNC_TO_SURE,
+    RUN_SYNC_TO_YNAB,
+    SYNC_PENDING_TO_YNAB,
+    YNAB_ENDPOINT,
+    YNAB_HEADERS,
+)
 from modules.sync_handler import sync_to_ab, sync_to_ynab
 
 from modules.sync_status import generate_sync_report
 from modules.transaction_handler import (
     load_transactions_into_actual,
     clean_txn_for_ynab,
-    load_transactions_into_ynab,
     create_adjustment_txn_ynab,
 )
+from modules.ynab_pending import load_settled_into_ynab
 from modules.account_fetcher import (
     get_akahu_balance,
     get_ynab_balance,
@@ -164,12 +172,15 @@ def create_flask_app(actual_client, mapping_list, env_vars):
                 # For regular accounts, process the transaction
                 df = pd.DataFrame([transactions])
                 cleaned_txn = clean_txn_for_ynab(df, mapping_entry["ynab_account_id"])
-                load_transactions_into_ynab(
+                load_settled_into_ynab(
                     cleaned_txn,
+                    akahu_account_id,
                     mapping_entry["ynab_budget_id"],
                     mapping_entry["ynab_account_id"],
                     YNAB_ENDPOINT,
                     YNAB_HEADERS,
+                    MAPPING_FILE,
+                    SYNC_PENDING_TO_YNAB,
                 )
                 
         # Process for Sure Finance if enabled

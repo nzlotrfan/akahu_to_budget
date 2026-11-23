@@ -451,3 +451,18 @@ def test_akahu_fetch_starts_14_days_before_last_sync(mocker):
     )
 
     assert get.call_args.kwargs["params"]["start"] == "2025-01-18T00:00:00Z"
+
+
+def test_akahu_fetch_fails_loud_on_future_last_sync(mocker):
+    from datetime import datetime, timedelta, timezone
+
+    from modules import transaction_handler
+
+    get = mocker.patch.object(transaction_handler.requests, "get")
+    future = (datetime.now(timezone.utc) + timedelta(days=10)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+    with pytest.raises(RuntimeError, match="in the future"):
+        transaction_handler.get_all_akahu("acc_1", "https://api.akahu.io/v1", {}, future)
+    get.assert_not_called()

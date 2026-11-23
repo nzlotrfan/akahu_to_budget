@@ -1,6 +1,6 @@
 """Module for handling transaction processing and syncing."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import decimal
 import json
 import logging
@@ -27,6 +27,8 @@ if RUN_SYNC_TO_AB:
 
 # Overlap with the last sync to catch late-posting card transactions.
 AKAHU_LOOKBACK = timedelta(days=14)
+# Tolerance for clock drift before a future last-synced time counts as corrupt.
+WATERMARK_CLOCK_SKEW = timedelta(hours=1)
 
 
 def get_cached_names(actual) -> tuple[Dict[str, str], Dict[str, str]]:
@@ -121,6 +123,13 @@ def get_all_akahu(
         last_reconciled_at_dt = datetime.fromisoformat(
             last_reconciled_at.replace("Z", "+00:00")
         )
+        if last_reconciled_at_dt > datetime.now(timezone.utc) + WATERMARK_CLOCK_SKEW:
+            raise RuntimeError(
+                f"Last-synced time {last_reconciled_at} for Akahu account "
+                f"{akahu_account_id} is in the future, so the sync would silently "
+                f"skip recent transactions. Fix the *_synced_datetime value for "
+                f"this account in the mapping file (or check the system clock)."
+            )
         start_time = last_reconciled_at_dt - AKAHU_LOOKBACK
         query_params["start"] = start_time.isoformat().replace("+00:00", "Z")
     else:
@@ -622,9 +631,8 @@ def convert_to_nzt(date_str):
 def clean_txn_for_ynab(akahu_txn, ynab_account_id):
     """Clean and transform Akahu transactions to prepare them for YNAB import."""
     akahu_txn["payee_name"] = akahu_txn.apply(get_payee_name, axis=1)
-    akahu_txn["memo"] = akahu_txn["description"]
     akahu_txn_useful = akahu_txn[
-        ["_id", "date", "amount", "memo", "payee_name"]
+        ["_id", "date", "amount", "payee_name"]
     ].rename(columns={"_id": "id"}, errors="ignore")
     akahu_txn_useful["amount"] = akahu_txn_useful["amount"].apply(
         lambda x: str(int(x * 1000))
@@ -634,7 +642,6 @@ def clean_txn_for_ynab(akahu_txn, ynab_account_id):
         lambda row: convert_to_nzt(row["date"]), axis=1
     )
     akahu_txn_useful["import_id"] = akahu_txn_useful["id"]
-    akahu_txn_useful["flag_color"] = "red"
     akahu_txn_useful["account_id"] = ynab_account_id
 
     return akahu_txn_useful
