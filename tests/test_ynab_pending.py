@@ -88,7 +88,7 @@ def _fake_ynab(mocker, ynab_existing):
     def fake_request(method, uri, **kwargs):
         calls.append((method, uri, kwargs))
         if method == "GET":
-            return FakeResponse({"data": {"transactions": ynab_existing}})
+            return FakeResponse({"data": {"transactions": list(ynab_existing)}})
         return FakeResponse({"data": {}})
 
     mocker.patch.object(ynab_pending.requests, "request", side_effect=fake_request)
@@ -122,17 +122,23 @@ def _run_pending(mocker, mapping_path, akahu_pending, ynab_existing,
 
 
 def _run_settled(mocker, mapping_path, settled_rows, ynab_existing,
-                 pending_enabled=True):
+                 after_load=()):
+    """Run load_settled_into_ynab; after_load is added to YNAB by the import."""
     from modules import ynab_pending
 
+    ynab_existing = list(ynab_existing)
     calls = _fake_ynab(mocker, ynab_existing)
+
+    def fake_load(df, *args, **kwargs):
+        ynab_existing.extend(after_load)
+        return len(df)
+
     loaded = mocker.patch.object(
-        ynab_pending, "load_transactions_into_ynab",
-        side_effect=lambda df, *a, **kw: len(df),
+        ynab_pending, "load_transactions_into_ynab", side_effect=fake_load
     )
     count = ynab_pending.load_settled_into_ynab(
         pd.DataFrame(settled_rows), "akahu_acc", "bud", "ynab_acc",
-        "https://ynab/", {}, str(mapping_path), pending_enabled,
+        "https://ynab/", {}, str(mapping_path),
     )
     posted = [list(c.args[0]["id"]) for c in loaded.call_args_list]
     return count, _writes(calls), posted, calls
@@ -500,32 +506,207 @@ def test_each_pending_settles_only_once(mocker, mapping_file):
     assert count == 2
 
 
-def test_settled_load_skips_pending_logic_when_never_enabled(mocker, mapping_file):
+def test_settled_load_works_before_pending_sync_ever_ran(mocker, mapping_file):
     path, _ = mapping_file
-    _, _, posted, calls = _run_settled(
-        mocker, path, [_settled("akahu_1", -12500)], [], pending_enabled=False
-    )
-
-    assert calls == []
-    assert posted == [["akahu_1"]]
-
-
-def test_settled_load_still_pairs_after_pending_disabled(mocker, mapping_file):
-    path, write = mapping_file
-    write(ynab_pending_links={})
     _, writes, posted, _ = _run_settled(
-        mocker, path, [_settled("akahu_1", -12500)], [_ynab("y1", -12500)],
-        pending_enabled=False,
+        mocker, path, [_settled("akahu_1", -12500)], []
     )
 
-    assert [m for m, _, _ in writes] == ["PATCH"]
-    assert posted == []
+    assert writes == []
+    assert posted == [["akahu_1"]]
+    assert "ynab_pending_links" not in _entry(path)
 
 
 def test_settled_load_fails_loud_when_links_missing(mocker, mapping_file):
     path, _ = mapping_file
     with pytest.raises(RuntimeError, match="ynab_pending_links"):
         _run_settled(mocker, path, [_settled("akahu_1", -12500)], [_ynab("y1", -12500)])
+
+
+# --- Matching manual entries ------------------------------------------------
+
+
+def _manual(txn_id, amount, date="2026-11-21", payee="Transfer : IBKR", **extra):
+    return _ynab(txn_id, amount, date=date, payee=payee, import_id=None,
+                 import_payee_name=None, **extra)
+
+
+def test_manual_entry_is_cleared_in_place(mocker, mapping_file):
+    path, _ = mapping_file
+    count, writes, posted, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -200000, date="2026-11-25")],
+        [_manual("m1", -200000, date="2026-11-24")],
+    )
+
+    assert count == 1
+    assert posted == []
+    [(method, _, kwargs)] = writes
+    assert method == "PATCH"
+    assert kwargs["json"]["transactions"] == [{"id": "m1", "cleared": "cleared"}]
+    assert _entry(path)["ynab_pending_links"] == {
+        "akahu_1": {"ynab_transaction_id": "m1", "settled_date": "2026-11-25"}
+    }
+
+
+def test_manual_match_picks_closest_date(mocker, mapping_file):
+    """The reported bug: an older entry must not take the new transaction."""
+    path, _ = mapping_file
+    _, writes, _, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -200000, date="2026-11-25")],
+        [_manual("older", -200000, date="2026-11-23"),
+         _manual("today", -200000, date="2026-11-25")],
+    )
+
+    [(_, _, kwargs)] = writes
+    assert kwargs["json"]["transactions"][0]["id"] == "today"
+
+
+def test_manual_entry_outside_window_is_left_to_import(mocker, mapping_file):
+    path, _ = mapping_file
+    _, writes, posted, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -200000, date="2026-11-25")],
+        [_manual("m1", -200000, date="2026-11-17")],
+    )
+
+    assert writes == []
+    assert posted == [["akahu_1"]]
+
+
+@pytest.mark.parametrize("extra", [
+    {"cleared": "cleared"},
+    {"matched_transaction_id": "other"},
+    {"import_id": "akahu_9"},
+])
+def test_only_open_manual_entries_are_matched(mocker, mapping_file, extra):
+    path, _ = mapping_file
+    _, writes, posted, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -200000)],
+        [{**_manual("m1", -200000), **extra}],
+    )
+
+    assert writes == []
+    assert posted == [["akahu_1"]]
+
+
+def test_linked_manual_entry_is_not_matched_again(mocker, mapping_file):
+    path, write = mapping_file
+    write(ynab_pending_links={
+        "akahu_1": {"ynab_transaction_id": "m1", "settled_date": "2026-11-21"},
+    })
+    _, writes, posted, _ = _run_settled(
+        mocker, path, [_settled("akahu_2", -200000)], [_manual("m1", -200000)],
+    )
+
+    assert writes == []
+    assert posted == [["akahu_2"]]
+
+
+def test_pending_is_settled_before_manual_entries(mocker, mapping_file):
+    path, write = mapping_file
+    write(ynab_pending_links={})
+    _, writes, posted, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -12500)],
+        [_ynab("y1", -12500), _manual("m1", -12500)],
+    )
+
+    [(_, _, kwargs)] = writes
+    assert kwargs["json"]["transactions"] == [
+        {"id": "y1", "cleared": "cleared", "date": "2026-11-21"}
+    ]
+    assert posted == []
+
+
+def _imported(akahu_id, amount, date, **extra):
+    return _ynab(akahu_id + "_ynab", amount, date=date, import_id=akahu_id,
+                 cleared="cleared", **extra)
+
+
+def test_distant_ynab_match_is_flagged(mocker, mapping_file, caplog):
+    path, _ = mapping_file
+    merged = _imported("akahu_1", -200000, "2026-11-17",
+                       matched_transaction_id="hidden")
+    _, writes, posted, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -200000, date="2026-11-25")], [],
+        after_load=[merged],
+    )
+
+    assert posted == [["akahu_1"]]
+    [(method, _, kwargs)] = writes
+    assert method == "PATCH"
+    assert kwargs["json"]["transactions"] == [
+        {"id": "akahu_1_ynab", "flag_color": "red"}
+    ]
+    assert any(
+        r.levelname == "WARNING" and "8 days apart" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+@pytest.mark.parametrize("merged_date,matched", [
+    ("2026-11-23", "hidden"),
+    ("2026-11-17", None),
+])
+def test_close_or_unmatched_import_is_not_flagged(
+    mocker, mapping_file, caplog, merged_date, matched
+):
+    path, _ = mapping_file
+    merged = _imported("akahu_1", -200000, merged_date,
+                       matched_transaction_id=matched)
+    _, writes, _, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -200000, date="2026-11-25")], [],
+        after_load=[merged],
+    )
+
+    assert writes == []
+    assert not any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_previously_imported_match_is_not_flagged_again(mocker, mapping_file):
+    """Re-sent duplicates must not re-flag a match the user already reviewed."""
+    path, _ = mapping_file
+    merged = _imported("akahu_1", -200000, "2026-11-17",
+                       matched_transaction_id="hidden")
+    _, writes, _, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -200000, date="2026-11-25")], [merged],
+    )
+
+    assert writes == []
+
+
+def test_distant_match_on_new_pending_is_flagged(mocker, mapping_file):
+    from modules import ynab_pending
+
+    path, write = mapping_file
+    write(ynab_pending_links={})
+    mocker.patch.object(ynab_pending.secrets, "token_hex", return_value="abc123")
+    merged = _ynab("y1", -5600, date="2026-11-12", original_date="2026-11-20",
+                   matched_transaction_id="hidden")
+    ynab_existing = []
+    calls = []
+
+    def fake_request(method, uri, **kwargs):
+        calls.append((method, uri, kwargs))
+        if method == "POST":
+            ynab_existing.append(merged)
+        if method == "GET":
+            return FakeResponse({"data": {"transactions": list(ynab_existing)}})
+        return FakeResponse({"data": {}})
+
+    mocker.patch.object(ynab_pending.requests, "request", side_effect=fake_request)
+    mocker.patch.object(
+        ynab_pending.requests, "get",
+        return_value=FakeResponse({"items": [_akahu(-5.6, "MYLOTTO")]}),
+    )
+    ynab_pending.sync_pending_to_ynab(
+        "akahu_acc", "bud", "ynab_acc", "https://akahu", {}, "https://ynab/", {},
+        str(path),
+    )
+
+    writes = _writes(calls)
+    assert [m for m, _, _ in writes] == ["POST", "PATCH"]
+    assert writes[1][2]["json"]["transactions"] == [
+        {"id": "y1", "flag_color": "red"}
+    ]
 
 
 # --- Wiring -----------------------------------------------------------------

@@ -14,7 +14,6 @@ from modules.config import (
     RUN_SYNC_TO_AB,
     RUN_SYNC_TO_SURE,
     RUN_SYNC_TO_YNAB,
-    SYNC_PENDING_TO_YNAB,
     YNAB_ENDPOINT,
     YNAB_HEADERS,
 )
@@ -180,7 +179,6 @@ def create_flask_app(actual_client, mapping_list, env_vars):
                     YNAB_ENDPOINT,
                     YNAB_HEADERS,
                     MAPPING_FILE,
-                    SYNC_PENDING_TO_YNAB,
                 )
                 
         # Process for Sure Finance if enabled

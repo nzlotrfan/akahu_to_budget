@@ -168,7 +168,6 @@ def sync_to_ynab(mapping_list, debug_mode=None):
                     YNAB_ENDPOINT,
                     YNAB_HEADERS,
                     MAPPING_FILE,
-                    SYNC_PENDING_TO_YNAB,
                     debug_mode=debug_mode,
                 )
                 successful_syncs.add(akahu_account_id)

@@ -28,6 +28,21 @@ reference to the pending one it replaces. So this module:
      the warnings.
    - Anything else is deleted (a cancelled authorisation, or one that settled
      at a different amount and was imported normally).
+
+It also stops YNAB matching bank transactions to the wrong manual entry.
+YNAB matches any transaction imported with an import_id to an unmatched
+manual entry with the same amount up to about 10 days away, and does not
+always pick the closest one. So:
+
+5. Before importing, each settled transaction that did not settle a pending
+   one is paired with an uncleared manual entry in the same account: same
+   amount, date within MANUAL_MATCH_DAYS, closest date first, then closest
+   payee name. The manual entry is cleared in place (its date, payee,
+   category and memo are left alone) and the pairing is recorded under
+   LINKS_KEY like a settled pending one.
+6. After importing, any new transaction YNAB matched to an entry more than
+   MANUAL_MATCH_DAYS away is flagged and a warning logged for the user to
+   check, because it may have been matched to the wrong entry.
 """
 
 from datetime import date, datetime, timedelta
@@ -57,6 +72,7 @@ LINKS_KEY = "ynab_pending_links"
 SETTLE_DAYS_BEFORE = 2
 SETTLE_DAYS_AFTER = 10
 REDATE_DAYS = 7
+MANUAL_MATCH_DAYS = 3
 ATTENTION_FLAG = "red"
 
 # Card pending descriptions end with masked card number, last four digits,
@@ -182,6 +198,16 @@ def _prune_links(links, last_synced_at):
     }
 
 
+def _prune_saved_links(akahu_account_id, links, mapping_file):
+    """Save links without the ones the sync will never fetch again, if any."""
+    _, _, _, mappings = load_existing_mapping(mapping_file)
+    pruned = _prune_links(
+        links, mappings[akahu_account_id].get("ynab_synced_datetime")
+    )
+    if pruned != links:
+        save_pending_links(akahu_account_id, pruned, mapping_file)
+
+
 def _require_links(links, our_pending, akahu_account_id, mapping_file):
     """Fail if YNAB has our pending transactions but the pairing records are gone."""
     if links is not None or not our_pending:
@@ -240,10 +266,10 @@ def get_akahu_pending(akahu_account_id, akahu_endpoint, akahu_headers):
     return body["items"]
 
 
-def _get_our_pending_transactions(
+def _get_account_transactions(
     ynab_budget_id, ynab_account_id, ynab_endpoint, ynab_headers
 ):
-    """Fetch the YNAB transactions in this account that this module created."""
+    """Fetch this account's recent YNAB transactions, excluding deleted ones."""
     since = (_today() - YNAB_PENDING_LOOKBACK).isoformat()
     uri = (
         f"{ynab_endpoint}budgets/{ynab_budget_id}"
@@ -253,10 +279,16 @@ def _get_our_pending_transactions(
         "GET", uri, ynab_headers, "fetching account transactions",
         params={"since_date": since},
     )
+    return [
+        txn for txn in response.json()["data"]["transactions"]
+        if not txn.get("deleted")
+    ]
+
+
+def _our_pending(account_txns):
+    """The pending transactions this module created, with their original values."""
     ours = []
-    for txn in response.json()["data"]["transactions"]:
-        if txn.get("deleted"):
-            continue
+    for txn in account_txns:
         parsed = parse_pending_import_id(txn.get("import_id"))
         if parsed is None:
             continue
@@ -328,6 +360,94 @@ def _pair_settled(settled_rows, open_pending):
     return pairs
 
 
+# --- Matching manual entries ------------------------------------------------
+
+
+def _is_open_manual(txn, linked_ynab_ids):
+    """True if txn is a manual entry still waiting for its bank transaction."""
+    return (
+        not txn.get("import_id")
+        and not txn.get("matched_transaction_id")
+        and txn.get("cleared") == "uncleared"
+        and txn["id"] not in linked_ynab_ids
+    )
+
+
+def _pair_manual(settled_rows, open_manual):
+    """Pair settled rows with uncleared manual entries.
+
+    Returns a list of (settled_row, ynab_txn). Each manual entry is used at
+    most once.
+    """
+    available = list(open_manual)
+    pairs = []
+    for row in sorted(settled_rows, key=lambda r: (r["date"], r["id"])):
+        amount = int(row["amount"])
+        settled_date = date.fromisoformat(row["date"])
+
+        def day_gap(txn):
+            return abs((date.fromisoformat(txn["date"]) - settled_date).days)
+
+        candidates = [
+            txn for txn in available
+            if txn["amount"] == amount and day_gap(txn) <= MANUAL_MATCH_DAYS
+        ]
+        if not candidates:
+            continue
+        best = min(candidates, key=lambda txn: (
+            day_gap(txn),
+            -_name_similarity(txn.get("payee_name"), row["payee_name"]),
+            txn["date"],
+            txn["id"],
+        ))
+        available.remove(best)
+        pairs.append((row, best))
+    return pairs
+
+
+def _flag_distant_matches(
+    sent, ynab_budget_id, ynab_account_id, ynab_endpoint, ynab_headers
+):
+    """Flag new imports that YNAB matched to an entry far from the bank date.
+
+    sent maps each newly sent import_id to its payload (date, amount,
+    payee_name). When YNAB matches an import to a manual entry, the surviving
+    transaction keeps the import_id and the manual entry's date, so the date
+    gap shows how far apart the two were.
+    """
+    distant = []
+    for txn in _get_account_transactions(
+        ynab_budget_id, ynab_account_id, ynab_endpoint, ynab_headers
+    ):
+        payload = sent.get(txn.get("import_id"))
+        if payload is None or not txn.get("matched_transaction_id"):
+            continue
+        gap = abs(
+            (date.fromisoformat(txn["date"]) - date.fromisoformat(payload["date"])).days
+        )
+        if gap <= MANUAL_MATCH_DAYS:
+            continue
+        distant.append(txn)
+        logging.warning(
+            f"YNAB matched the bank transaction '{payload['payee_name']}' "
+            f"{int(payload['amount']) / 1000:.2f} on {payload['date']} to your "
+            f"entry '{txn.get('payee_name')}' dated {txn['date']}, {gap} days "
+            f"apart (YNAB id {txn['id']}). It may be the wrong entry. Check it in "
+            f"YNAB, and unmatch it if it is wrong."
+        )
+
+    to_flag = [txn for txn in distant if not txn.get("flag_color")]
+    if to_flag:
+        _ynab_request(
+            "PATCH", f"{ynab_endpoint}budgets/{ynab_budget_id}/transactions",
+            ynab_headers, "flagging distant YNAB matches",
+            json={"transactions": [
+                {"id": txn["id"], "flag_color": ATTENTION_FLAG} for txn in to_flag
+            ]},
+        )
+    return len(distant)
+
+
 def load_settled_into_ynab(
     cleaned_txn,
     akahu_account_id,
@@ -336,24 +456,20 @@ def load_settled_into_ynab(
     ynab_endpoint,
     ynab_headers,
     mapping_file,
-    pending_enabled,
     debug_mode=None,
 ):
-    """Load settled transactions, settling matching pending ones in place.
+    """Load settled transactions, settling pending and manual entries in place.
 
-    cleaned_txn is the DataFrame from clean_txn_for_ynab. Returns the number
-    of YNAB transactions created or settled.
+    cleaned_txn is the DataFrame from clean_txn_for_ynab. This runs whether or
+    not pending sync is enabled: pending transactions created while it was on
+    still need settling, and manual entries always need matching. Returns the
+    number of YNAB transactions created or settled.
     """
     links = load_pending_links(akahu_account_id, mapping_file)
-    if links is None and not pending_enabled:
-        return load_transactions_into_ynab(
-            cleaned_txn, ynab_budget_id, ynab_account_id, ynab_endpoint,
-            ynab_headers, debug_mode=debug_mode,
-        )
-
-    our_pending = _get_our_pending_transactions(
+    account_txns = _get_account_transactions(
         ynab_budget_id, ynab_account_id, ynab_endpoint, ynab_headers
     )
+    our_pending = _our_pending(account_txns)
     _require_links(links, our_pending, akahu_account_id, mapping_file)
     links = dict(links or {})
 
@@ -361,37 +477,53 @@ def load_settled_into_ynab(
     if already_linked.any():
         logging.info(
             f"Skipping {int(already_linked.sum())} settled transaction(s) already "
-            f"settled against pending ones"
+            f"settled against pending or manual entries"
         )
     to_process = cleaned_txn[~already_linked]
+    rows = to_process.to_dict(orient="records")
 
     linked_ynab_ids = {link["ynab_transaction_id"] for link in links.values()}
     open_pending = [t for t in our_pending if t["id"] not in linked_ynab_ids]
-    pairs = _pair_settled(to_process.to_dict(orient="records"), open_pending)
+    pending_pairs = _pair_settled(rows, open_pending)
 
-    if pairs:
+    pending_paired_ids = {row["id"] for row, _ in pending_pairs}
+    open_manual = [t for t in account_txns if _is_open_manual(t, linked_ynab_ids)]
+    manual_pairs = _pair_manual(
+        [row for row in rows if row["id"] not in pending_paired_ids], open_manual
+    )
+
+    if pending_pairs or manual_pairs:
+        # Pending ones take the settled date; manual entries keep the user's.
         updates = [
             {"id": txn["id"], "cleared": "cleared", "date": row["date"]}
-            for row, txn in pairs
-        ]
+            for row, txn in pending_pairs
+        ] + [{"id": txn["id"], "cleared": "cleared"} for _, txn in manual_pairs]
         _ynab_request(
             "PATCH", f"{ynab_endpoint}budgets/{ynab_budget_id}/transactions",
-            ynab_headers, "settling pending transactions",
+            ynab_headers, "settling pending and manual transactions",
             json={"transactions": updates},
         )
-        for row, txn in pairs:
+        for row, txn in pending_pairs + manual_pairs:
             links[row["id"]] = {
                 "ynab_transaction_id": txn["id"],
                 "settled_date": row["date"],
             }
+        for row, txn in pending_pairs:
             logging.info(
                 f"Settled pending: {txn.get('payee_name')} "
                 f"{txn['amount'] / 1000:.2f} ({txn['_original_date']} -> "
                 f"{row['date']}), bank name '{row['payee_name']}'"
             )
+        for row, txn in manual_pairs:
+            logging.info(
+                f"Matched manual entry: {txn.get('payee_name')} "
+                f"{txn['amount'] / 1000:.2f} on {txn['date']} to bank "
+                f"transaction '{row['payee_name']}' on {row['date']}"
+            )
         save_pending_links(akahu_account_id, links, mapping_file)
+    _prune_saved_links(akahu_account_id, links, mapping_file)
 
-    paired_ids = {row["id"] for row, _ in pairs}
+    paired_ids = pending_paired_ids | {row["id"] for row, _ in manual_pairs}
     remaining = to_process[~to_process["id"].isin(paired_ids)]
     created = 0
     if not remaining.empty:
@@ -399,7 +531,17 @@ def load_settled_into_ynab(
             remaining, ynab_budget_id, ynab_account_id, ynab_endpoint,
             ynab_headers, debug_mode=debug_mode,
         )
-    return created + len(pairs)
+    if created:
+        known_import_ids = {t.get("import_id") for t in account_txns}
+        sent = {
+            row["import_id"]: row
+            for row in remaining.to_dict(orient="records")
+            if row["import_id"] not in known_import_ids
+        }
+        _flag_distant_matches(
+            sent, ynab_budget_id, ynab_account_id, ynab_endpoint, ynab_headers
+        )
+    return created + len(pending_pairs) + len(manual_pairs)
 
 
 # --- Mirroring the pending list --------------------------------------------
@@ -446,9 +588,9 @@ def sync_pending_to_ynab(
     pending_items = get_akahu_pending(akahu_account_id, akahu_endpoint, akahu_headers)
     desired = [_pending_to_ynab(item, ynab_account_id) for item in pending_items]
 
-    our_pending = _get_our_pending_transactions(
+    our_pending = _our_pending(_get_account_transactions(
         ynab_budget_id, ynab_account_id, ynab_endpoint, ynab_headers
-    )
+    ))
     links = load_pending_links(akahu_account_id, mapping_file)
     _require_links(links, our_pending, akahu_account_id, mapping_file)
     if links is None:
@@ -574,14 +716,13 @@ def sync_pending_to_ynab(
                 f"Added pending: {d['payee_name']} "
                 f"{d['amount'] / 1000:.2f} on {d['date']}"
             )
+        _flag_distant_matches(
+            {d["import_id"]: d for d in to_create},
+            ynab_budget_id, ynab_account_id, ynab_endpoint, ynab_headers,
+        )
 
     # 4. Forget pairings the settled sync can no longer re-fetch.
-    _, _, _, mappings = load_existing_mapping(mapping_file)
-    pruned = _prune_links(
-        links, mappings[akahu_account_id].get("ynab_synced_datetime")
-    )
-    if pruned != links:
-        save_pending_links(akahu_account_id, pruned, mapping_file)
+    _prune_saved_links(akahu_account_id, links, mapping_file)
 
     logging.info(
         f"Pending sync: {len(desired)} pending in Akahu, "

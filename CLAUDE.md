@@ -71,7 +71,7 @@ python search_transaction.py
 The application requires a `.env` file with API credentials and feature flags. See `.env.example` for the complete template. Key variables:
 
 - `RUN_SYNC_TO_YNAB` and `RUN_SYNC_TO_AB` - Boolean flags to enable/disable sync targets
-- `SYNC_PENDING_TO_YNAB` - Mirrors Akahu pending transactions into YNAB as uncleared imports and clears them in place when they settle; pairings are stored per account under `ynab_pending_links` in the mapping file (see `modules/ynab_pending.py`)
+- `SYNC_PENDING_TO_YNAB` - Mirrors Akahu pending transactions into YNAB as uncleared imports and clears them in place when they settle; pairings are stored per account under `ynab_pending_links` in the mapping file (see `modules/ynab_pending.py`). Regardless of this flag, settled transactions are paired with uncleared manual YNAB entries (same amount, within `MANUAL_MATCH_DAYS`) before import, and imports YNAB matches to an entry further away are flagged red with a warning
 - `FORCE_REFRESH` - Forces deletion of local Actual Budget cache
 - `DEBUG_SYNC` - Enables additional sync-related logging
 
