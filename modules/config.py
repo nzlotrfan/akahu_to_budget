@@ -24,6 +24,9 @@ DEFAULT_REFRESH_TIME = "04:30"
 DEFAULT_SYNC_TIME = "05:30"
 DEFAULT_SCHEDULER_STATE_FILE = "/config/akahu_to_budget_state.json"
 DEFAULT_ALERT_AFTER_HOURS = 36
+# Applied to every Akahu and YNAB request so a stalled API fails loudly
+# instead of hanging the sync forever.
+HTTP_TIMEOUT_SECONDS = 30
 ACTUAL_ACCOUNT_LINKS_CHOICES = ("mapping_file", "actual")
 
 

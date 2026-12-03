@@ -9,7 +9,7 @@ import requests
 from typing import Dict
 
 from modules.account_fetcher import get_actual_balance
-from modules.config import AKAHU_HEADERS, RUN_SYNC_TO_AB
+from modules.config import AKAHU_HEADERS, HTTP_TIMEOUT_SECONDS, RUN_SYNC_TO_AB
 
 if RUN_SYNC_TO_AB:
     from actual.queries import (
@@ -145,6 +145,7 @@ def get_all_akahu(
                 f"{akahu_endpoint}/accounts/{akahu_account_id}/transactions",
                 params=query_params,
                 headers=akahu_headers,
+                timeout=HTTP_TIMEOUT_SECONDS,
             )
             response.raise_for_status()
 
@@ -563,7 +564,8 @@ def enrich_transaction(transaction_data, akahu_endpoint, akahu_headers):
                 "amount": float(transaction_data.get("amount")),
                 "date": transaction_data.get("date"),
                 "description": transaction_data.get("description")
-            }
+            },
+            timeout=HTTP_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         logging.info(f"\nTransaction: {json.dumps(transaction_data, indent=2)}")
@@ -651,13 +653,14 @@ def get_ynab_transactions(ynab_budget_id, ynab_endpoint, ynab_headers):
     """Fetch all transactions from YNAB for a given budget."""
     uri = f"{ynab_endpoint}budgets/{ynab_budget_id}/transactions"
     try:
-        response = requests.get(uri, headers=ynab_headers)
+        response = requests.get(uri, headers=ynab_headers, timeout=HTTP_TIMEOUT_SECONDS)
         response.raise_for_status()
         return response.json().get("data", {}).get("transactions", [])
     except requests.exceptions.RequestException as e:
         logging.error(f"Error fetching transactions from YNAB: {e}")
-        if response is not None:
-            logging.error(f"API response content: {response.text}")
+        # A timeout or connection error has no response to show.
+        if getattr(e, "response", None) is not None:
+            logging.error(f"API response content: {e.response.text}")
         raise
 
 
@@ -687,7 +690,12 @@ def load_transactions_into_ynab(
     ynab_api_payload = {"transactions": transactions_list}
 
     try:
-        response = requests.post(uri, headers=ynab_headers, json=ynab_api_payload)
+        response = requests.post(
+            uri,
+            headers=ynab_headers,
+            json=ynab_api_payload,
+            timeout=HTTP_TIMEOUT_SECONDS,
+        )
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
         logging.error(
@@ -757,7 +765,9 @@ def create_adjustment_txn_ynab(
             }
         }
 
-        response = requests.post(uri, headers=ynab_headers, json=transaction)
+        response = requests.post(
+            uri, headers=ynab_headers, json=transaction, timeout=HTTP_TIMEOUT_SECONDS
+        )
         response.raise_for_status()
         logging.info(
             f"Created YNAB balance adjustment transaction of ${balance_difference/1000:,.2f}"

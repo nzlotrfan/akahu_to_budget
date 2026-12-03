@@ -6,6 +6,7 @@ from modules.config import (
     AKAHU_ENDPOINT,
     AKAHU_HEADERS,
     ENVs,
+    HTTP_TIMEOUT_SECONDS,
     RUN_SYNC_TO_AB,
     YNAB_ENDPOINT,
     YNAB_HEADERS,
@@ -24,7 +25,9 @@ def fetch_akahu_accounts():
     """Fetch accounts from Akahu API"""
 
     logging.info("Fetching Akahu accounts...")
-    response = requests.get(f"{AKAHU_ENDPOINT}/accounts", headers=AKAHU_HEADERS)
+    response = requests.get(
+        f"{AKAHU_ENDPOINT}/accounts", headers=AKAHU_HEADERS, timeout=HTTP_TIMEOUT_SECONDS
+    )
     if response.status_code != 200:
         logging.error(
             f"Failed to fetch Akahu accounts: {response.status_code} {response.text}"
@@ -88,7 +91,9 @@ def fetch_ynab_accounts():
             raise ValueError("YNAB_BUDGET_ID environment variable is not set.")
 
         accounts_json = requests.get(
-            f"{YNAB_ENDPOINT}budgets/{ynab_budget_id}/accounts", headers=YNAB_HEADERS
+            f"{YNAB_ENDPOINT}budgets/{ynab_budget_id}/accounts",
+            headers=YNAB_HEADERS,
+            timeout=HTTP_TIMEOUT_SECONDS,
         ).json()
 
         ynab_accounts = {}
@@ -122,7 +127,7 @@ def trigger_akahu_refresh():
     """
     try:
         response = requests.post(
-            f"{AKAHU_ENDPOINT}/refresh", headers=AKAHU_HEADERS, timeout=30
+            f"{AKAHU_ENDPOINT}/refresh", headers=AKAHU_HEADERS, timeout=HTTP_TIMEOUT_SECONDS
         )
         response.raise_for_status()
         logging.info("Triggered Akahu refresh of all connected accounts.")
@@ -136,7 +141,9 @@ def get_akahu_balance(akahu_account_id, akahu_endpoint, akahu_headers):
     """Fetch the balance for an Akahu account."""
     try:
         response = requests.get(
-            f"{akahu_endpoint}/accounts/{akahu_account_id}", headers=akahu_headers
+            f"{akahu_endpoint}/accounts/{akahu_account_id}",
+            headers=akahu_headers,
+            timeout=HTTP_TIMEOUT_SECONDS,
         )
         if response.status_code != 200:
             message = (
@@ -179,7 +186,7 @@ def get_actual_balance(actual, actual_account_id):
 
 def get_ynab_balance(ynab_budget_id, ynab_account_id):
     uri = f"{YNAB_ENDPOINT}budgets/{ynab_budget_id}/accounts/{ynab_account_id}"
-    response = requests.get(uri, headers=YNAB_HEADERS)
+    response = requests.get(uri, headers=YNAB_HEADERS, timeout=HTTP_TIMEOUT_SECONDS)
     response.raise_for_status()
     account_info = response.json()
     return account_info["data"]["account"]["balance"]

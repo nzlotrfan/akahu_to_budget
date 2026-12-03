@@ -54,6 +54,7 @@ import secrets
 
 import requests
 
+from modules.config import HTTP_TIMEOUT_SECONDS
 from modules.mapping_store import load_existing_mapping, save_mapping
 from modules.transaction_handler import (
     AKAHU_LOOKBACK,
@@ -234,7 +235,7 @@ def _require_links(links, our_pending, akahu_account_id, mapping_file):
 def _ynab_request(method, uri, ynab_headers, action, **kwargs):
     try:
         response = requests.request(
-            method, uri, headers=ynab_headers, timeout=30, **kwargs
+            method, uri, headers=ynab_headers, timeout=HTTP_TIMEOUT_SECONDS, **kwargs
         )
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
@@ -249,7 +250,9 @@ def get_akahu_pending(akahu_account_id, akahu_endpoint, akahu_headers):
     """Fetch the current pending transactions for an Akahu account."""
     url = f"{akahu_endpoint}/accounts/{akahu_account_id}/transactions/pending"
     try:
-        response = requests.get(url, headers=akahu_headers, timeout=30)
+        response = requests.get(
+            url, headers=akahu_headers, timeout=HTTP_TIMEOUT_SECONDS
+        )
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
         raise RuntimeError(

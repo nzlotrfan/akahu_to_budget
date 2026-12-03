@@ -14,9 +14,16 @@ def set_env_override(key, value):
     os.environ[key] = value
 
 
+# Conventional exit status for a process stopped by Ctrl+C (128 + SIGINT).
+EXIT_INTERRUPTED = 130
+
+
 def signal_handler(sig, frame):
-    logging.info("Received signal to terminate. Shutting down gracefully...")
-    sys.exit(0)
+    logging.warning(
+        "Received signal to terminate. Sync stopped before completing; "
+        "the next run will pick up from the last completed sync."
+    )
+    sys.exit(EXIT_INTERRUPTED)
 
 
 def main():
@@ -74,16 +81,22 @@ def main():
 
     configure_logging()
 
-    if args.refresh_only:
-        refresh_akahu()
-        return
+    try:
+        if args.refresh_only:
+            refresh_akahu()
+            return
 
-    account_ids = args.accounts.split(",") if args.accounts else None
-    run_sync(
-        account_ids,
-        debug_mode=args.debug,
-        skip_akahu_refresh=args.skip_akahu_refresh,
-    )
+        account_ids = args.accounts.split(",") if args.accounts else None
+        run_sync(
+            account_ids,
+            debug_mode=args.debug,
+            skip_akahu_refresh=args.skip_akahu_refresh,
+        )
+    except Exception:
+        # Without this, the traceback reaches only the console and app.log
+        # shows a run that silently stops part-way through.
+        logging.exception("Sync failed - this run did not complete")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

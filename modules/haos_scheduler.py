@@ -287,6 +287,7 @@ def run_scheduler(
                     "Scheduled Akahu refresh failed; retrying in %ss: %s",
                     settings.retry_refresh_seconds,
                     e,
+                    exc_info=True,
                 )
                 write_state(
                     settings.state_file,
@@ -306,6 +307,7 @@ def run_scheduler(
                     "Scheduled budget sync failed; retrying in %ss: %s",
                     settings.retry_sync_seconds,
                     e,
+                    exc_info=True,
                 )
                 write_state(settings.state_file, mark_sync_failed(state, now, e))
                 sleeper(settings.retry_sync_seconds)
