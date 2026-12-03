@@ -451,6 +451,28 @@ def _flag_distant_matches(
     return len(distant)
 
 
+def _settle_pending_update(row, txn):
+    """The YNAB update that settles pending txn against settled row.
+
+    The pending transaction moves to the settled date, unless the user split
+    it: YNAB rejects any date change on a split transaction, which would
+    otherwise fail the whole sync. A split is the user's edit, so it keeps its
+    date, as manual entries do.
+    """
+    update = {"id": txn["id"], "cleared": "cleared"}
+    if row["date"] == txn["date"]:
+        return update
+    if txn.get("subtransactions"):
+        logging.info(
+            f"Pending transaction '{txn.get('payee_name')}' "
+            f"{txn['amount'] / 1000:.2f} is split, so it keeps its date "
+            f"{txn['date']} rather than the bank's settled date {row['date']} "
+            f"(YNAB does not allow changing the date of a split transaction)"
+        )
+        return update
+    return {**update, "date": row["date"]}
+
+
 def load_settled_into_ynab(
     cleaned_txn,
     akahu_account_id,
@@ -498,8 +520,7 @@ def load_settled_into_ynab(
     if pending_pairs or manual_pairs:
         # Pending ones take the settled date; manual entries keep the user's.
         updates = [
-            {"id": txn["id"], "cleared": "cleared", "date": row["date"]}
-            for row, txn in pending_pairs
+            _settle_pending_update(row, txn) for row, txn in pending_pairs
         ] + [{"id": txn["id"], "cleared": "cleared"} for _, txn in manual_pairs]
         _ynab_request(
             "PATCH", f"{ynab_endpoint}budgets/{ynab_budget_id}/transactions",

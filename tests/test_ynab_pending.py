@@ -426,6 +426,44 @@ def test_settled_transaction_settles_pending_in_place(mocker, mapping_file):
     }
 
 
+def test_split_pending_settles_without_changing_its_date(
+    mocker, mapping_file, caplog
+):
+    """YNAB rejects date changes on split transactions with a 400, which used
+    to fail the whole sync."""
+    caplog.set_level("INFO")
+    path, write = mapping_file
+    write(ynab_pending_links={})
+    split = _ynab(
+        "y1", -5500, date="2026-11-28",
+        subtransactions=[{"amount": -3000}, {"amount": -2500}],
+    )
+    count, writes, posted, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -5500, date="2026-11-29")], [split]
+    )
+
+    assert count == 1
+    assert posted == []
+    [(_, _, kwargs)] = writes
+    assert kwargs["json"]["transactions"] == [{"id": "y1", "cleared": "cleared"}]
+    assert _entry(path)["ynab_pending_links"] == {
+        "akahu_1": {"ynab_transaction_id": "y1", "settled_date": "2026-11-29"}
+    }
+    assert "is split, so it keeps its date 2026-11-28" in caplog.text
+
+
+def test_pending_settling_on_same_date_sends_no_date(mocker, mapping_file):
+    path, write = mapping_file
+    write(ynab_pending_links={})
+    _, writes, _, _ = _run_settled(
+        mocker, path, [_settled("akahu_1", -12500, date="2026-11-20")],
+        [_ynab("y1", -12500, date="2026-11-20")],
+    )
+
+    [(_, _, kwargs)] = writes
+    assert kwargs["json"]["transactions"] == [{"id": "y1", "cleared": "cleared"}]
+
+
 def test_clean_txn_for_ynab_does_not_flag():
     from modules.transaction_handler import clean_txn_for_ynab
 
